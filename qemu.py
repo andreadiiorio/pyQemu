@@ -50,9 +50,26 @@ NETDEV = "net0"
 NETDEV_BASE = "-device virtio-net-pci,netdev={NETDEV}".format(**globals())
 
 TAP = 'TAP'
+TAPIF = 'tap0'
+TAP_BASE = '-netdev tap,id={NETDEV},ifname={TAPIF}'.format(**globals())
+
+TAP_OPTS_ALL = 'script=%s,downscript=%s,br=%s,helper=%s'
+def getTapOpts(script, downscript, br, helper):
+    out, opts = '',''
+
+    if script != None:      opts += 'script='+script
+    if downscript != None:  opts += 'downscript='+downscript
+    if br != None:          opts += 'br='+br
+    if helper != None:      opts += 'helper='+helper
+
+    if len(opts) > 0:   out = ','+opts
+
+    return out
 
 
-UNET = 'user'
+getTap = lambda *opts: TAP_BASE + getTapOpts(*opts)
+
+UNET = 'USER'
 UNET_RESTRICT = envIsYes(env.get("UNET_RESTRICT", "False"))
 UNET_SSH_CUSTOM_FW = 'tcp:2222:2222'
 UNET_SSH_FW = 'tcp:2222:22'
@@ -165,6 +182,10 @@ def _argParse():
     p.add_argument('--usernetFw', metavar = 'N', type = str,
                    default = [UNET_SSH_CUSTOM_FW], help = 'usernet hostfwd ports')
     ## TAP
+    p.add_argument('--tapScript')
+    p.add_argument('--tapScriptDown')
+    p.add_argument('--tapBridge')
+    p.add_argument('--tapHelper')
 
     # MEM
     p.add_argument('--memSize', default = '8g')
@@ -198,7 +219,8 @@ def main(pArgs):
     cmdComponents = {}
     cmd = pArgs.qemu
 
-    if pArgs.netMode != UNET or pArgs.privDrop:
+    #if pArgs.netMode != UNET or pArgs.privDrop:
+    if pArgs.privDrop:
         cmd = "sudo " + pArgs.qemu
         cmd += ' ' + getPrivDrop(pArgs.privDropOpts)
 
@@ -220,6 +242,9 @@ def main(pArgs):
 
     if pArgs.netMode == UNET:
         net = ' '+getUnet(pArgs.usernetRestrict, unetPrtFwd(pArgs.usernetFw))
+    else:
+        net = ' '+getTap(pArgs.tapScript, pArgs.tapScriptDown,
+                         pArgs.tapBridge, pArgs.tapHelper)
     cmdComponents['NET'] = net
 
     cmdComponents['GRAPHIC'] = graphic = ' '+pArgs.graphicMode
