@@ -1,3 +1,4 @@
+#!/usr/bin/python3
 """
 QEMU command line generator
 """
@@ -14,6 +15,8 @@ envIsYes = lambda s: any(s.strip().upper()[0] in k for k in YES)
 toInt = lambda s: int("".join((c for c in s if c.isdigit())))
 BOOL_QEMU = {True:'on', False:'off'}
 
+
+USER, HOME = env['USER'], env.get('HOME', '/tmp')
 DEBUG = envIsYes(env.get('DEBUG',"False"))
 
 BASH_SCRIPT_HEAD = "#!/bin/bash\nset -ex\n".format(**globals())
@@ -26,6 +29,9 @@ DISK = "-drive file='%s',if=virtio,format=%s"
 
 def fileRedable(fpath):
     return system('bash -c "test -r \'%s\'"' % fpath) == 0
+
+def whichExists(fpath):
+    return system("which '%s'" % fpath) == 0
 
 def getDiskType(dPath):
     assert fileRedable(dPath)
@@ -51,18 +57,43 @@ NETDEV_BASE = "-device virtio-net-pci,netdev={NETDEV}".format(**globals())
 
 TAP = 'TAP'
 TAPIF = 'tap0'
-TAP_BASE = '-netdev tap,id={NETDEV},ifname={TAPIF}'.format(**globals())
+_TAP_BASE = '{NETDEV_BASE} -netdev tap,id={NETDEV}'.format(**globals())
+TAP_BASE = '{_TAP_BASE},ifname={TAPIF}'.format(**globals())
+TAP_HELPER_BRIDGE_UMODE= _TAP_BASE+',helper=/usr/lib/qemu/qemu-bridge-helper,br=virbr0'
 
+_isScriptStr = lambda s: not fileRedable(s) and s != 'no' and len(s) > 11 and \
+                         ('ip' in s or any(whichExists(x) for x in s.split()))
 TAP_OPTS_ALL = 'script=%s,downscript=%s,br=%s,helper=%s'
-def getTapOpts(script, downscript, br, helper):
+
+# tap "down" script
+TAP_DOWN_CODE  = 'ip l set down {TAPIF}'
+#TAP_DOWN_CODE += 'ip tuntap del {TAPIF}'    #You failed to specify a tunnel mode
+TAP_DOWN_CODE += 'ip l del {TAPIF}'
+TAP_DOWN_CODE = TAP_DOWN_CODE.format(**globals())
+
+# tap "up" create wrapper script
+TAP_CREATE_CODE  = 'ip tuntap add {TAPIF} mode tap user {USER};'
+TAP_CREATE_CODE += 'ip l set dev {TAPIF} up;'
+TAP_CREATE_CODE += 'ip a add 10.0.2.2/24 dev {TAPIF};'
+TAP_CREATE_CODE = TAP_CREATE_CODE.format(**globals())
+
+TAP_SCRIPT_PATH = '{HOME}/tap_%s.sh'.format(**globals())
+def getTapOpts(script='no', downscript='no', br = None, helper = None):
     out, opts = '',''
+    def _wrInScriptIfCode(s, kind):
+        if _isScriptStr(s.strip()):
+            outPath = TAP_SCRIPT_PATH % kind
+            with open(outPath, 'w') as f:    f.write(s)
 
-    if script != None:      opts += 'script='+script
-    if downscript != None:  opts += 'downscript='+downscript
-    if br != None:          opts += 'br='+br
-    if helper != None:      opts += 'helper='+helper
+            return outPath
+        return s
 
-    if len(opts) > 0:   out = ','+opts
+    if script != None:      opts += ',script='     + _wrInScriptIfCode(script, 'scr')
+    if downscript != None:  opts += ',downscript=' + _wrInScriptIfCode(downscript, 'dscr')
+    if br != None:          opts += ',br='         + _wrInScriptIfCode(br, 'br')
+    if helper != None:      opts += ',helper=' + _wrInScriptIfCode(helper, 'helper')
+
+    if len(opts) > 0:   out += opts
 
     return out
 
@@ -152,7 +183,7 @@ def _argParse():
     # DISKs
     p.add_argument('osDisk', help = "disk file with guest vm OS")
     p.add_argument('--osDiskOpts', default = DISK_SAFE)
-    p.add_argument('--disksRo', action='store_true',
+    p.add_argument('--disksRo','-ro', action='store_true',
                    help = "open disk image files in ReadOnly mode " + \
                           "(use commit all in monitor to stil lsave")
 
@@ -182,10 +213,20 @@ def _argParse():
     p.add_argument('--usernetFw', metavar = 'N', type = str,
                    default = [UNET_SSH_CUSTOM_FW], help = 'usernet hostfwd ports')
     ## TAP
-    p.add_argument('--tapScript')
-    p.add_argument('--tapScriptDown')
-    p.add_argument('--tapBridge')
-    p.add_argument('--tapHelper')
+    p.add_argument('--tapHelperBr', action = 'store_true',
+                   help = 'use qemu helper bridge script\n(e.g. %s)' % \
+                           TAP_HELPER_BRIDGE_UMODE)
+    _H_CODE_PATH = """
+                   either give
+                   - no
+                   - path of setup/down script
+                   - code to put in a script (at {TAP_SCRIPT_PATH})
+                   """.format(**globals())
+
+    p.add_argument('--tapScript', default = TAP_CREATE_CODE, help=_H_CODE_PATH)
+    p.add_argument('--tapScriptDown', default = TAP_DOWN_CODE, help=_H_CODE_PATH)
+    p.add_argument('--tapBridge', help=_H_CODE_PATH)
+    p.add_argument('--tapHelper', help=_H_CODE_PATH)
 
     # MEM
     p.add_argument('--memSize', default = '8g')
@@ -245,6 +286,8 @@ def main(pArgs):
     else:
         net = ' '+getTap(pArgs.tapScript, pArgs.tapScriptDown,
                          pArgs.tapBridge, pArgs.tapHelper)
+        if pArgs.tapHelperBr:
+            net = ' '+TAP_HELPER_BRIDGE_UMODE
     cmdComponents['NET'] = net
 
     cmdComponents['GRAPHIC'] = graphic = ' '+pArgs.graphicMode
