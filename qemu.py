@@ -7,6 +7,12 @@ from os import environ as env
 from os import system, cpu_count
 #from sys import argv, stderr
 
+import logging
+DBGLV = int(env.get("DBGLV", logging.INFO))
+LOG = logging.getLogger(__name__)
+logging.basicConfig(level=DBGLV)
+
+
 from argparse import ArgumentParser,RawTextHelpFormatter
 YES = ('Y', 'S', '1',)
 SPACE_NEWL = ' \\\n'
@@ -19,7 +25,8 @@ BOOL_QEMU = {True:'on', False:'off'}
 USER, HOME = env['USER'], env.get('HOME', '/tmp')
 DEBUG = envIsYes(env.get('DEBUG',"False"))
 
-BASH_SCRIPT_HEAD = "#!/bin/bash\nset -ex\n".format(**globals())
+BASH_SHBANG = "#!/bin/bash\n"
+BASH_SCRIPT_HEAD = "{BASH_SHBANG}set -ex\n".format(**globals())
 
 ##### CONFIGURATIONS
 ### DISK
@@ -66,13 +73,15 @@ _isScriptStr = lambda s: not fileRedable(s) and s != 'no' and len(s) > 11 and \
 TAP_OPTS_ALL = 'script=%s,downscript=%s,br=%s,helper=%s'
 
 # tap "down" script
-TAP_DOWN_CODE  = 'ip l set down {TAPIF}'
+TAP_DOWN_CODE  = 'ip l set down {TAPIF};'
 #TAP_DOWN_CODE += 'ip tuntap del {TAPIF}'    #You failed to specify a tunnel mode
 TAP_DOWN_CODE += 'ip l del {TAPIF}'
 TAP_DOWN_CODE = TAP_DOWN_CODE.format(**globals())
 
 # tap "up" create wrapper script
-TAP_CREATE_CODE  = 'ip tuntap add {TAPIF} mode tap user {USER};'
+TAP_CREATE_CODE_EXTRA = env.get("TAP_CREATE_CODE_EXTRA", " || true")
+TAP_CREATE_CODE  = 'ip tuntap add {TAPIF} mode tap user {USER}'
+TAP_CREATE_CODE += '{TAP_CREATE_CODE_EXTRA}; '
 TAP_CREATE_CODE += 'ip l set dev {TAPIF} up;'
 TAP_CREATE_CODE += 'ip a add 10.0.2.2/24 dev {TAPIF};'
 TAP_CREATE_CODE = TAP_CREATE_CODE.format(**globals())
@@ -83,7 +92,11 @@ def getTapOpts(script='no', downscript='no', br = None, helper = None):
     def _wrInScriptIfCode(s, kind):
         if _isScriptStr(s.strip()):
             outPath = TAP_SCRIPT_PATH % kind
-            with open(outPath, 'w') as f:    f.write(s)
+            with open(outPath, 'w') as f:
+                f.write(BASH_SCRIPT_HEAD)
+                f.write(s)
+            system('chmod 0700 "%s"' % outPath)
+
 
             return outPath
         return s
@@ -260,7 +273,12 @@ def main(pArgs):
     cmdComponents = {}
     cmd = pArgs.qemu
 
-    #if pArgs.netMode != UNET or pArgs.privDrop:
+    if pArgs.netMode != UNET and not pArgs.privDrop:
+        LOG.warning("using netMode != UNET but not configured with " \
+                    + "special permission withlater drop.\nAdd permissions?\t[y]/N\t")
+        if not "N" in input().strip():
+            pArgs.privDrop = True
+
     if pArgs.privDrop:
         cmd = "sudo " + pArgs.qemu
         cmd += ' ' + getPrivDrop(pArgs.privDropOpts)
