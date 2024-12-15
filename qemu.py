@@ -58,6 +58,23 @@ def getDisk(dPath, opts, ro = False):
 
     return out
 
+### MISC - AUX
+def mapKOf(v, d):
+    """Returns key maping value @v of dict @d"""
+    assert v in d.values()
+    for _k, _v in d.items():
+        if _v == v:     return _k
+
+    assert False, "Shouldn't be here!"
+
+mapK = lambda d,k: d[k]
+
+def argParseDictOpts(parser, name, d, dflt):
+    parser.add_argument(name, default = mapKOf(GRAPHIC_NO, GRAPHIC_MODES),
+                        type = lambda k: mapK(GRAPHIC_MODES,k),
+                        choices = GRAPHIC_MODES.values())
+
+
 # NET
 NETDEV = "net0"
 NETDEV_BASE = "-device virtio-net-pci,netdev={NETDEV}".format(**globals())
@@ -170,7 +187,7 @@ GRAPHIC_GTK="-display gtk"
 #Designed for virtualized environments, reducing attack surface,
 #Isolated from the host's display server.Requires SPICE configuration and client sw.
 
-GRAPHIC_MODES = (GRAPHIC_GTK, GRAPHIC_NO,)
+GRAPHIC_MODES = {'GTK':GRAPHIC_GTK, 'NO':GRAPHIC_NO}
 
 ## MONITOR
 MONITOR_STDIO = '-monitor stdio'
@@ -189,7 +206,6 @@ EXTRA_OPTS = "-chardev null,id=char0"
 ## INSTALL
 INSTALL_BASE = "-drive file='%s',media=cdrom -boot order=d,once=d "
 getInstall   = lambda isoPath: INSTALL_BASE % isoPath
-
 def _argParse():
     p = ArgumentParser(description = __doc__,
                        formatter_class = RawTextHelpFormatter)
@@ -246,8 +262,7 @@ def _argParse():
     p.add_argument('--memOpts', default = MEM_PROTECT_BASE)
 
     # GRAPHIC
-    p.add_argument('--graphicMode', default = GRAPHIC_NO, choices = GRAPHIC_MODES)
-
+    argParseDictOpts(p, '--graphicMode', GRAPHIC_MODES, dflt=GRAPHIC_NO)
     # QEMU MONITOR
     p.add_argument('--monitor', default = MONITOR_STDIO)
 
