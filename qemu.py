@@ -32,7 +32,7 @@ BASH_SCRIPT_HEAD = "{BASH_SHBANG}set -ex\n".format(**globals())
 ### DISK
 #file="$DISK",format=$__diskFormat,
 DISK_SAFE = "cache=none,aio=native"
-DISK = "-drive file='%s',if=virtio,format=%s"
+DISK = "-drive file='%s',if=virtio,format=%s,readonly=%s"
 
 def fileRedable(fpath):
     return system('bash -c "test -r \'%s\'"' % fpath) == 0
@@ -52,9 +52,21 @@ def getDiskType(dPath):
 def getDisk(dPath, opts, ro = False):
     out = ''
 
-    if ro:  out = '-snapshot '
+    #if ro:  out = '-snapshot '
 
-    out += DISK % (dPath, getDiskType(dPath)) + ',%s' % opts
+    out += DISK % (dPath, getDiskType(dPath),BOOL_QEMU[ro]) + ',%s' % opts
+
+    return out
+
+#TODO cache may be optimized ?
+BDEV_PASSTH_RESTRICT = env.get("BDEV_PASSTH_RESTRICT",'cache=none,discard=ignore')
+def getDiskBlockDev(devFilePath, opts, ro = False):
+    out = DISK % (devFilePath, getDiskType(devFilePath), BOOL_QEMU[ro])
+    out += ',%s' % opts
+
+    #TODO alternatives that leads to file not found like error
+    #-blockdev driver=raw,file=/dev/sda2,node-name=drive0,read-only=off,discard=ignore,
+    #-device virtio-blk-pci,drive=drive0
 
     return out
 
@@ -67,7 +79,9 @@ def mapKOf(v, d):
 
     assert False, "Shouldn't be here!"
 
-mapK = lambda d,k: d[k]
+def mapK(d, k):
+    assert k in d, (d,k)
+    return d[k]
 
 def argParseDictOpts(parser, name, d, dflt):
     parser.add_argument(name, default = mapKOf(GRAPHIC_NO, GRAPHIC_MODES),
@@ -223,6 +237,12 @@ def _argParse():
     p.add_argument('--addDisks', metavar = 'N', type = str, nargs = '+', default = [],
                    help = "additional disks' list to configure with --addDisksOpts")
 
+    p.add_argument('--addDisksBlockDev', metavar = 'N', type = str, nargs = '+', default = [],
+                   help = "additional block device disks' list to configure with --addDisksBlockDevOpts")
+
+    p.add_argument('--addDisksBlockDevOpts', default = BDEV_PASSTH_RESTRICT,
+                   help = "opts additional block device disks' ")
+
     # CPU
     p.add_argument('--ncpu', type = int, default = cpu_count())
     p.add_argument('--cpuOpts', default = CPU_BASE_OPTS)
@@ -306,8 +326,10 @@ def main(pArgs):
     osDisk = ' '+getDisk(pArgs.osDisk, pArgs.osDiskOpts, pArgs.disksRo)
     cmdComponents['MAIN_DISK'] = osDisk
 
-    othDisks = [getDisk(dpath, pArgs.addDisksOpts) \
-                for dpath in pArgs.addDisks]
+    othDisks = [getDisk(dpath, pArgs.addDisksOpts) for dpath in pArgs.addDisks]
+    othDisks += [getDisk(dpath, pArgs.addDisksBlockDevOpts) \
+                 for dpath in pArgs.addDisksBlockDev]
+
     cmdComponents['OTH_DISKS'] = ' '+' '.join(othDisks)
 
     install = ''
