@@ -179,14 +179,19 @@ getCpu = lambda ncpu,opts : CPU_BASE % (ncpu) + ',%s' % opts
 
 ## MEM
 MEMID='ram0'
-MEM_PROTECT_BASE=" -object memory-backend-ram,id={MEMID},size=%s,merge=off".format(**globals())
-MEM_PROTECT_BASE+=" -device virtio-balloon-pci,id=balloon0 "
-MEM_PROTECT_BASE+=SPACE_NEWL+" -machine type=q35,accel=kvm,mem-merge=off "
+MEM_PROTECT_ADVANCE=" -object memory-backend-ram,id={MEMID},size=%s,merge=off".format(**globals())
+MEM_PROTECT_ADVANCE+=" -device virtio-balloon-pci,id=balloon0 "
+MEM_PROTECT_ADVANCE+=SPACE_NEWL+" -machine type=q35,accel=kvm,mem-merge=off "
 #Uses the q35 chipset for better security and disables memory deduplication (mem-merge=off) to prevent side-channel attacks.
-#MEM_PROTECT_BASE+="-overcommit mem-lock=on "
+#MEM_PROTECT_ADVANCE+="-overcommit mem-lock=on "
 
 MEM_BASE = '-m %s'
-getMem = lambda mSize, opts: MEM_BASE % mSize + SPACE_NEWL + (opts % mSize)
+def getMem(mSize, opts):
+    out = MEM_BASE % mSize
+    if opts != None and '%' in opts:
+        out += SPACE_NEWL + opts % mSize
+
+    return out
 
 ## PRIV-DROP
 PRIV_DROP_OPTS_BASE = 'async-teardown=on' #,chroot=dir
@@ -248,7 +253,7 @@ def _argParse():
     p.add_argument('--cpuOpts', default = CPU_BASE_OPTS)
 
     # MEM
-    MEM_PROTECT_BASE
+    MEM_PROTECT_ADVANCE
 
     # PRIV-DROP
     p.add_argument('--privDrop', action = 'store_true',
@@ -279,7 +284,7 @@ def _argParse():
 
     # MEM
     p.add_argument('--memSize', default = '8g')
-    p.add_argument('--memOpts', default = MEM_PROTECT_BASE)
+    p.add_argument('--memOpts', choices=("",MEM_PROTECT_ADVANCE))
 
     # GRAPHIC
     argParseDictOpts(p, '--graphicMode', GRAPHIC_MODES, dflt=GRAPHIC_NO)
