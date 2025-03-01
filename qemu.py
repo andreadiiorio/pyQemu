@@ -80,13 +80,13 @@ def mapKOf(v, d):
     assert False, "Shouldn't be here!"
 
 def mapK(d, k):
-    assert k in d, (d,k)
+    assert k in d, "K:%s not in %s" % (str(k), str(d.keys()))
     return d[k]
 
 def argParseDictOpts(parser, name, d, dflt):
-    parser.add_argument(name, default = mapKOf(GRAPHIC_NO, GRAPHIC_MODES),
-                        type = lambda k: mapK(GRAPHIC_MODES,k),
-                        choices = GRAPHIC_MODES.values())
+    parser.add_argument(name, default = mapKOf(dflt, d),
+                        type = lambda k: mapK(d,k),
+                        choices = d.values())
 
 
 # NET
@@ -179,17 +179,20 @@ getCpu = lambda ncpu,opts : CPU_BASE % (ncpu) + ',%s' % opts
 
 ## MEM
 MEMID='ram0'
-MEM_PROTECT_ADVANCE=" -object memory-backend-ram,id={MEMID},size=%s,merge=off".format(**globals())
-MEM_PROTECT_ADVANCE+=" -device virtio-balloon-pci,id=balloon0 "
-MEM_PROTECT_ADVANCE+=SPACE_NEWL+" -machine type=q35,accel=kvm,mem-merge=off "
+MEM_PROT_ADV=" -object memory-backend-ram,id={MEMID},size=%s,merge=off".format(**globals())
+MEM_PROT_ADV+=" -device virtio-balloon-pci,id=balloon0 "
+MEM_PROT_ADV+=SPACE_NEWL+(MEM_PROT_BASE:=" -machine type=q35,accel=kvm,mem-merge=off ")
 #Uses the q35 chipset for better security and disables memory deduplication (mem-merge=off) to prevent side-channel attacks.
-#MEM_PROTECT_ADVANCE+="-overcommit mem-lock=on "
+#MEM_PROT_ADV+="-overcommit mem-lock=on "
 
+MEM_OPTS = {(MEM_NO:=""):"", "MEM_PROT_BASE":MEM_PROT_BASE,"MEM_PROT_ADV":MEM_PROT_ADV}
 MEM_BASE = '-m %s'
 def getMem(mSize, opts):
     out = MEM_BASE % mSize
-    if opts != None and '%' in opts:
-        out += SPACE_NEWL + opts % mSize
+    if opts != None:
+        if '%' in opts:
+            opts = opts % mSize
+        out += SPACE_NEWL + opts
 
     return out
 
@@ -253,7 +256,7 @@ def _argParse():
     p.add_argument('--cpuOpts', default = CPU_BASE_OPTS)
 
     # MEM
-    MEM_PROTECT_ADVANCE
+    MEM_PROT_ADV
 
     # PRIV-DROP
     p.add_argument('--privDrop', action = 'store_true',
@@ -284,7 +287,8 @@ def _argParse():
 
     # MEM
     p.add_argument('--memSize', default = '8g')
-    p.add_argument('--memOpts', choices=("",MEM_PROTECT_ADVANCE))
+    #p.add_argument('--memOpts', choices=("",MEM_PROT_ADV, MEM_PROT_BASE))
+    argParseDictOpts(p, '--memOpts', MEM_OPTS, dflt=MEM_NO)
 
     # GRAPHIC
     argParseDictOpts(p, '--graphicMode', GRAPHIC_MODES, dflt=GRAPHIC_NO)
