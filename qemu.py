@@ -205,11 +205,12 @@ getPrivDrop = lambda opts: PRIV_DROP + ',%s' % opts
 #_no_graphic="-vga none -nographic -display none -monitor none "
 GRAPHIC_NO="-display none"
 GRAPHIC_GTK="-display gtk"
+GRAPHIC_SERIAL='-nographic -serial mon:stdio'
 #GRAPHIC_QXL="-device qxl-vga -display spice-app "
 #Designed for virtualized environments, reducing attack surface,
 #Isolated from the host's display server.Requires SPICE configuration and client sw.
 
-GRAPHIC_MODES = {'GTK':GRAPHIC_GTK, 'NO':GRAPHIC_NO}
+GRAPHIC_MODES = {'GTK':GRAPHIC_GTK, 'NO':GRAPHIC_NO, 'SERIAL':GRAPHIC_SERIAL}
 
 ## MONITOR
 MONITOR_STDIO = '-monitor stdio'
@@ -310,6 +311,8 @@ def _argParse():
 
     out.cpuOpts += ' '+out.sandbox
     out.misc = ' '.join((out.extra, out.rnd))
+
+    if 'stdio' in out.graphicMode:  out.monitor = ''
 
     return out
 
