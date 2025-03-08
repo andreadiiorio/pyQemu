@@ -7,11 +7,15 @@ from os import environ as env
 from os import system, cpu_count
 #from sys import argv, stderr
 
+from collections import namedtuple
+
 import logging
 DBGLV = int(env.get("DBGLV", logging.INFO))
 LOG = logging.getLogger(__name__)
 logging.basicConfig(level=DBGLV)
 
+#TODO RED COLORS FORMATTER FOR WARN!
+_warn = lambda *args:  LOG.warning(*args)
 
 from argparse import ArgumentParser,RawTextHelpFormatter
 YES = ('Y', 'S', '1',)
@@ -29,48 +33,99 @@ BASH_SHBANG = "#!/bin/bash\n"
 BASH_SCRIPT_HEAD = "{BASH_SHBANG}set -ex\n".format(**globals())
 
 ##### CONFIGURATIONS
+
 ### DISK
-#file="$DISK",format=$__diskFormat,
-DISK_SAFE = "cache=none,aio=native"
 DISK = "-drive file='%s',if=virtio,format=%s,readonly=%s"
 
-def fileRedable(fpath):
-    return system('bash -c "test -r \'%s\'"' % fpath) == 0
+_DISK = namedtuple("_DISK", "diskPath readonly snapshot opts")
+DISKSPEC = "<blkPath>[:roBool:snapshot:opts (or a kw among \n%s)]"
+
+DISK_SAFE = "cache=none,aio=native"
+#TODO cache may be optimized ?
+DISK_BDEV_PASSTH_SAFE = env.get("DISK_BDEV_PASSTH_SAFE",'cache=none,discard=ignore')
+#TODO alternatives that leads to file not found like error
+#-blockdev driver=raw,file=/dev/sda2,node-name=drive0,read-only=off,discard=ignore,
+#-device virtio-blk-pci,drive=drive0
+
+DISK_OPTS = {"DISK_SAFE":DISK_SAFE,"DISK_BDEV_PASSTH_SAFE":DISK_BDEV_PASSTH_SAFE}
+
+fileRd = lambda fpath: system('bash -c "test -r \'%s\'"' % fpath) == 0
+fileWr = lambda fpath: system('bash -c "test -w \'%s\'"' % fpath) == 0
 
 def whichExists(fpath):
     return system("which '%s'" % fpath) == 0
 
 def getDiskType(dPath):
-    assert fileRedable(dPath)
-
     _ext = dPath.split('.')[-1]
     if 'qcow' in _ext.lower():
         return 'qcow2'
     else:
         return 'raw'
 
-def getDisk(dPath, opts, ro = False):
-    out = ''
+def getDisk(disk, opts=None):
+    out = DISK % (_dp:=disk.diskPath, getDiskType(_dp), disk.readonly)
+    _dp = disk.diskPath
 
-    #if ro:  out = '-snapshot '
+    if not fileRd(_dp):  _warn("caller can NOT RD %s", _dp)
+    if not fileWr(_dp) and not disk.readonly: _warn("caller can NOT WR %s", _dp)
 
-    out += DISK % (dPath, getDiskType(dPath),BOOL_QEMU[ro]) + ',%s' % opts
+    if disk.snapshot == BOOL_QEMU[True]:   out+=',snapshot=on'
+
+    _opts = disk.opts
+    if opts != None:    _opts = opts
+    out +=',%s' % _opts
+
+    LOG.debug("add disk with cfg: %s\n%s", str((disk,opts)), out)
+
+    return out
+
+def isBlkDev(diskPath):
+    _ISBLKDEV_CMD = "test $(ls -l $(realpath %s)|head -c 1) == \'b\'"
+    _cmd = 'sh -c "{_ISBLKDEV_CMD}"'.format(**locals())
+    return system(_cmd % diskPath) == 0
+
+def _parseDisk(dStr):
+    _dPath, _isBlkDev, _ro, _snap, _dOpts = dStr, False, 'on', 'off', DISK_SAFE
+
+    _d = dStr.split(":")
+    assert len(_d) in range(len(DISKSPEC.split(":"))+1), \
+           "diskSpec (%s) must be %s" % (dStr, DISKSPEC)
+
+    if len(_d) > 1:
+        _dPath = _d[0]
+        _isBlkDev = isBlkDev(_dPath)
+        if _isBlkDev:   _dOpts = DISK_BDEV_PASSTH_SAFE
+
+        _ro = BOOL_QEMU[_boolParse(_d[1])]
+
+    if len(_d) > 2:
+        _snap = BOOL_QEMU[_boolParse(_d[2])]
+
+        assert (_ro and _snap) or (not _snap), 'misconf ro|snap at %s' % dStr
+
+    if len(_d) > 3:
+        _dOpts = _d[3]
+        if _dOpts in DISK_OPTS.keys():  _dOpts = DISK_OPTS[_dOpts]
+
+    out = _DISK(_dPath, _ro, _snap, _dOpts)
+    LOG.debug("adding DISK: %s", out)
 
     return out
 
-#TODO cache may be optimized ?
-BDEV_PASSTH_RESTRICT = env.get("BDEV_PASSTH_RESTRICT",'cache=none,discard=ignore')
-def getDiskBlockDev(devFilePath, opts, ro = False):
-    out = DISK % (devFilePath, getDiskType(devFilePath), BOOL_QEMU[ro])
-    out += ',%s' % opts
-
-    #TODO alternatives that leads to file not found like error
-    #-blockdev driver=raw,file=/dev/sda2,node-name=drive0,read-only=off,discard=ignore,
-    #-device virtio-blk-pci,drive=drive0
-
-    return out
 
 ### MISC - AUX
+def _boolParse(s):
+    out = False
+    if 'T' in (_s:=(s.upper())):    out = True
+    else:   assert 'T' in _s or 'F' in _s, s
+
+    return out
+
+def fmtDict(d):
+    out = ''
+    for k,v in d.items():   out += '%s -> %s' % (str(k), str(v))
+    return out
+
 def mapKOf(v, d):
     """Returns key maping value @v of dict @d"""
     assert v in d.values()
@@ -99,7 +154,7 @@ _TAP_BASE = '{NETDEV_BASE} -netdev tap,id={NETDEV}'.format(**globals())
 TAP_BASE = '{_TAP_BASE},ifname={TAPIF}'.format(**globals())
 TAP_HELPER_BRIDGE_UMODE= _TAP_BASE+',helper=/usr/lib/qemu/qemu-bridge-helper,br=virbr0'
 
-_isScriptStr = lambda s: not fileRedable(s) and s != 'no' and len(s) > 11 and \
+_isScriptStr = lambda s: not fileRd(s) and s != 'no' and len(s) > 11 and \
                          ('ip' in s or any(whichExists(x) for x in s.split()))
 TAP_OPTS_ALL = 'script=%s,downscript=%s,br=%s,helper=%s'
 
@@ -233,24 +288,15 @@ def _argParse():
     p = ArgumentParser(description = __doc__,
                        formatter_class = RawTextHelpFormatter)
     # DISKs
-    p.add_argument('osDisk', help = "disk file with guest vm OS")
-    p.add_argument('--osDiskOpts', default = DISK_SAFE)
-    p.add_argument('--disksRo','-ro', action='store_true',
-                   help = "open disk image files in ReadOnly mode " + \
-                          "(use commit all in monitor to stil lsave")
-
+    p.add_argument('osDisk', type = _parseDisk,
+                   help = "disk file with guest vm OS, express as:  "+DISKSPEC)
     #additional disk
-    p.add_argument('--addDisksOpts', default = DISK_SAFE,
-                   help = "Opts for additional disks")
-
-    p.add_argument('--addDisks', metavar = 'N', type = str, nargs = '+', default = [],
-                   help = "additional disks' list to configure with --addDisksOpts")
-
-    p.add_argument('--addDisksBlockDev', metavar = 'N', type = str, nargs = '+', default = [],
-                   help = "additional block device disks' list to configure with --addDisksBlockDevOpts")
-
-    p.add_argument('--addDisksBlockDevOpts', default = BDEV_PASSTH_RESTRICT,
-                   help = "opts additional block device disks' ")
+    p.add_argument('--addDisks', metavar = 'N', nargs = '+',
+                   default = [], type = _parseDisk,
+                   help = "additional disks' list (conf as osDisk)")
+    ##TODO TODO: disk opts: make _parseDisk lazy so it's overridable how get opts
+    ##TODO TODO: and override them with these opts...
+    ##TODO TODO: or maybe it's enough to place the opt before... not nice anyway
 
     # CPU
     p.add_argument('--ncpu', type = int, default = cpu_count())
@@ -321,7 +367,7 @@ def main(pArgs):
     cmd = pArgs.qemu
 
     if pArgs.netMode != UNET and not pArgs.privDrop:
-        LOG.warning("using netMode != UNET but not configured with " \
+        _warn("using netMode != UNET but not configured with " \
                     + "special permission withlater drop.\nAdd permissions?\t[y]/N\t")
         if not "N" in input().strip():
             pArgs.privDrop = True
@@ -335,13 +381,10 @@ def main(pArgs):
 
     cmdComponents['MEM'] = mem = ' '+getMem(pArgs.memSize, pArgs.memOpts)
 
-    osDisk = ' '+getDisk(pArgs.osDisk, pArgs.osDiskOpts, pArgs.disksRo)
+    osDisk = ' '+getDisk(pArgs.osDisk)
     cmdComponents['MAIN_DISK'] = osDisk
 
-    othDisks = [getDisk(dpath, pArgs.addDisksOpts) for dpath in pArgs.addDisks]
-    othDisks += [getDisk(dpath, pArgs.addDisksBlockDevOpts) \
-                 for dpath in pArgs.addDisksBlockDev]
-
+    othDisks =  [getDisk(disk) for disk in pArgs.addDisks]
     cmdComponents['OTH_DISKS'] = ' '+' '.join(othDisks)
 
     install = ''
@@ -363,10 +406,13 @@ def main(pArgs):
 
     cmdComponents['MONITOR'] = monitor = ' '+pArgs.monitor
 
-    for k,v in cmdComponents.items():   print(k.ljust(15), v, sep='\t->')
+    _cmdComps = ''
+    for k,v in cmdComponents.items():   _cmdComps+="%s\t->%s\n" % (k.ljust(8),v)
+    LOG.info('\n\nCommandComponents:\n'+_cmdComps)
+
     cmd += SPACE_NEWL.join(cmdComponents.values())
 
-    print('\n\n', cmd, sep='')
+    LOG.debug(cmd)
 
     return cmd
 
@@ -376,4 +422,4 @@ if __name__ == '__main__':
     cmd = main(pArgs)
     with open(pArgs.cmdOutPath, 'w') as f:
         f.write(BASH_SCRIPT_HEAD + cmd)
-        print('written', f.name)
+        LOG.info('written %s', f.name)
