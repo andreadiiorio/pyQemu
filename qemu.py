@@ -148,8 +148,13 @@ def argParseDictOpts(parser, name, d, dflt):
 NETDEV = "net0"
 NETDEV_BASE = "-device virtio-net-pci,netdev={NETDEV}".format(**globals())
 
+## get TAP_FREE_IDX
+TAP_FREE_IDX = 0
+while system('(ip l | grep %s)&>/dev/null' % (TAPIF := 'tap%d' % TAP_FREE_IDX)) == 0:
+    TAP_FREE_IDX += 1
+
+
 TAP = 'TAP'
-TAPIF = 'tap0'
 _TAP_BASE = '{NETDEV_BASE} -netdev tap,id={NETDEV}'.format(**globals())
 TAP_BASE = '{_TAP_BASE},ifname={TAPIF}'.format(**globals())
 TAP_HELPER_BRIDGE_UMODE= _TAP_BASE+',helper=/usr/lib/qemu/qemu-bridge-helper,br=virbr0'
