@@ -116,8 +116,9 @@ def _parseDisk(dStr):
 ### MISC - AUX
 def _boolParse(s):
     out = False
-    if 'T' in (_s:=(s.upper())):    out = True
-    else:   assert 'T' in _s or 'F' in _s, s
+    _s = s.upper()
+    assert any(x in _s for x in ('T', 'F', 'ON', 'OFF')), s
+    if 'T' in _s or 'ON' in _s:  out = True
 
     return out
 
