@@ -16,6 +16,7 @@ logging.basicConfig(level=DBGLV)
 
 #TODO RED COLORS FORMATTER FOR WARN!
 _warn = lambda *args:  LOG.warning(*args)
+_err= lambda *args:  LOG.error(*args)
 
 from argparse import ArgumentParser,RawTextHelpFormatter
 YES = ('Y', 'S', '1',)
@@ -66,7 +67,7 @@ def getDisk(disk, opts=None):
     out = DISK % (_dp:=disk.diskPath, getDiskType(_dp), disk.readonly)
     _dp = disk.diskPath
 
-    if not fileRd(_dp):  _warn("caller can NOT RD %s", _dp)
+    if not fileRd(_dp):  _err("caller can NOT RD %s", _dp)
     if not fileWr(_dp) and not disk.readonly: _warn("caller can NOT WR %s", _dp)
 
     if disk.snapshot == BOOL_QEMU[True]:   out+=',snapshot=on'
@@ -80,8 +81,8 @@ def getDisk(disk, opts=None):
     return out
 
 def isBlkDev(diskPath):
-    _ISBLKDEV_CMD = "test $(ls -l $(realpath %s)|head -c 1) == \'b\'"
-    _cmd = 'sh -c "{_ISBLKDEV_CMD}"'.format(**locals())
+    _ISBLKDEV_CMD = "test $(ls -l $(realpath %s) 2>/dev/null |head -c 1) == \'b\'"
+    _cmd = 'bash -c "{_ISBLKDEV_CMD}" 2>/dev/null'.format(**locals())
     return system(_cmd % diskPath) == 0
 
 def _parseDisk(dStr):
