@@ -5,43 +5,44 @@ QEMU command line generator
 
 from os import environ as env
 from os import system, cpu_count
-#from sys import argv, stderr
 
 from collections import namedtuple
 
+from argparse import ArgumentParser,RawTextHelpFormatter
 import logging
-DBGLV = int(env.get("DBGLV", logging.INFO))
-LOG = logging.getLogger(__name__)
+DBGLV   = int(env.get("DBGLV", logging.INFO))
+LOG     = logging.getLogger(__name__)
 logging.basicConfig(level=DBGLV)
 
 #TODO RED COLORS FORMATTER FOR WARN!
-_warn = lambda *args:  LOG.warning(*args)
-_err= lambda *args:  LOG.error(*args)
+_warn   = lambda *args:  LOG.warning(*args)
+_err    = lambda *args:  LOG.error(*args)
 
-from argparse import ArgumentParser,RawTextHelpFormatter
-YES = ('Y', 'S', '1',)
-SPACE_NEWL = ' \\\n'
+YES         = ('Y', 'S', '1',)
+SPACE_NEWL  = ' \\\n'
 
-envIsYes = lambda s: any(s.strip().upper()[0] in k for k in YES)
-toInt = lambda s: int("".join((c for c in s if c.isdigit())))
-BOOL_QEMU = {True:'on', False:'off'}
+envIsYes    = lambda s: any(s.strip().upper()[0] in k for k in YES)
+toInt       = lambda s: int("".join((c for c in s if c.isdigit())))
+BOOL_QEMU   = {True:'on', False:'off'}
 
-
-USER, HOME = env['USER'], env.get('HOME', '/tmp')
+USER, HOME  = env['USER'], env.get('HOME', '/tmp')
 DEBUG = envIsYes(env.get('DEBUG',"False"))
 
 BASH_SHBANG = "#!/bin/bash\n"
-BASH_SCRIPT_HEAD = "{BASH_SHBANG}set -ex\n".format(**globals())
+BASH_SCRIPT_HEAD = "{BASH_SHBANG}set -exo pipefail\n".format(**globals())
 
 ##### CONFIGURATIONS
 
 ### DISK
+DISK_SAFE = "cache=none,aio=native"
+DISK_DFLT_RO, DISK_DFLT_SNAP = 'on', 'off'
 DISK = "-drive file='%s',if=virtio,format=%s,readonly=%s"
 
 _DISK = namedtuple("_DISK", "diskPath readonly snapshot opts")
-DISKSPEC = "<blkPath>[:roBool:snapshot:opts (or a kw among \n%s)]"
+DISKSPEC = "<blokDevicePath>[:doRO:doSnapshot:extraOpts]"
+_DISKSPEC = "\n\t\t\t\t\t(defaults are [:{DISK_DFLT_RO}:{DISK_DFLT_SNAP}:{DISK_SAFE}])".format(**globals())
 
-DISK_SAFE = "cache=none,aio=native"
+
 #TODO cache may be optimized ?
 DISK_BDEV_PASSTH_SAFE = env.get("DISK_BDEV_PASSTH_SAFE",'cache=none,discard=ignore')
 #TODO alternatives that leads to file not found like error
@@ -86,7 +87,8 @@ def isBlkDev(diskPath):
     return system(_cmd % diskPath) == 0
 
 def _parseDisk(dStr):
-    _dPath, _isBlkDev, _ro, _snap, _dOpts = dStr, False, 'on', 'off', DISK_SAFE
+    _dPath, _isBlkDev   = dStr, False,
+    _ro, _snap, _dOpts  = DISK_DFLT_RO, DISK_DFLT_SNAP, DISK_SAFE
 
     _d = dStr.split(":")
     assert len(_d) in range(len(DISKSPEC.split(":"))+1), \
@@ -130,7 +132,7 @@ def fmtDict(d):
 
 def mapKOf(v, d):
     """Returns key maping value @v of dict @d"""
-    assert v in d.values()
+    assert v in d.values(), (v,d)
     for _k, _v in d.items():
         if _v == v:     return _k
 
@@ -142,8 +144,7 @@ def mapK(d, k):
 
 def argParseDictOpts(parser, name, d, dflt):
     parser.add_argument(name, default = mapKOf(dflt, d),
-                        type = lambda k: mapK(d,k),
-                        choices = d.values())
+                        type = lambda k: mapK(d,k), choices = d.values())
 
 
 # NET
@@ -152,7 +153,8 @@ NETDEV_BASE = "-device virtio-net-pci,netdev={NETDEV}".format(**globals())
 
 ## get TAP_FREE_IDX
 TAP_FREE_IDX = 0
-while system('(ip l | grep %s)&>/dev/null' % (TAPIF := 'tap%d' % TAP_FREE_IDX)) == 0:
+while system('bash -c "set -e -o pipefail;(ip l | grep %s)&>/dev/null"' \
+              % (TAPIF := 'tap%d' % TAP_FREE_IDX)) == 0:
     TAP_FREE_IDX += 1
 
 
@@ -179,10 +181,13 @@ TAP_CREATE_CODE += 'ip l set dev {TAPIF} up;'
 TAP_CREATE_CODE += 'ip a add 10.0.2.2/24 dev {TAPIF};'
 TAP_CREATE_CODE = TAP_CREATE_CODE.format(**globals())
 
+TAP_SCRIPT_UP,TAP_SCRIPT_DOWN = 'script', 'downscript'
+TAP_SCRIPT_BR,TAP_SCRIPT_HELPER = 'br', 'helper'
+
 TAP_SCRIPT_PATH = '{HOME}/tap_%s.sh'.format(**globals())
 def getTapOpts(script='no', downscript='no', br = None, helper = None):
     out, opts = '',''
-    def _wrInScriptIfCode(s, kind):
+    def _wrScript(s, kind):
         if _isScriptStr(s.strip()):
             outPath = TAP_SCRIPT_PATH % kind
             with open(outPath, 'w') as f:
@@ -194,10 +199,10 @@ def getTapOpts(script='no', downscript='no', br = None, helper = None):
             return outPath
         return s
 
-    if script != None:      opts += ',script='     + _wrInScriptIfCode(script, 'scr')
-    if downscript != None:  opts += ',downscript=' + _wrInScriptIfCode(downscript, 'dscr')
-    if br != None:          opts += ',br='         + _wrInScriptIfCode(br, 'br')
-    if helper != None:      opts += ',helper=' + _wrInScriptIfCode(helper, 'helper')
+    if script != None:      opts += ',script='     + _wrScript(script, TAP_SCRIPT_UP)
+    if downscript != None:  opts += ',downscript=' + _wrScript(downscript, TAP_SCRIPT_DOWN)
+    if br != None:          opts += ',br='         + _wrScript(br, TAP_SCRIPT_BR)
+    if helper != None:      opts += ',helper=' + _wrScript(helper, TAP_SCRIPT_HELPER)
 
     if len(opts) > 0:   out += opts
 
@@ -247,7 +252,8 @@ MEM_PROT_ADV+=SPACE_NEWL+(MEM_PROT_BASE:=" -machine type=q35,accel=kvm,mem-merge
 #Uses the q35 chipset for better security and disables memory deduplication (mem-merge=off) to prevent side-channel attacks.
 #MEM_PROT_ADV+="-overcommit mem-lock=on "
 
-MEM_OPTS = {(MEM_NO:=""):"", "MEM_PROT_BASE":MEM_PROT_BASE,"MEM_PROT_ADV":MEM_PROT_ADV}
+MEM_NO=""
+MEM_OPTS = {"MEM_NO":MEM_NO, "MEM_PROT_BASE":MEM_PROT_BASE, "MEM_PROT_ADV":MEM_PROT_ADV}
 MEM_BASE = '-m %s'
 def getMem(mSize, opts):
     out = MEM_BASE % mSize
@@ -292,11 +298,10 @@ EXTRA_OPTS = "-chardev null,id=char0"
 INSTALL_BASE = "-drive file='%s',media=cdrom -boot order=d,once=d "
 getInstall   = lambda isoPath: INSTALL_BASE % isoPath
 def _argParse():
-    p = ArgumentParser(description = __doc__,
-                       formatter_class = RawTextHelpFormatter)
+    p = ArgumentParser(description = __doc__,formatter_class = RawTextHelpFormatter)
     # DISKs
     p.add_argument('osDisk', type = _parseDisk,
-                   help = "disk file with guest vm OS, express as:  "+DISKSPEC)
+                   help = "disk file with guest vm OS, express as:\t"+DISKSPEC+_DISKSPEC)
     #additional disk
     p.add_argument('--addDisks', metavar = 'N', nargs = '+',
                    default = [], type = _parseDisk,
@@ -307,7 +312,7 @@ def _argParse():
 
     # CPU
     p.add_argument('--ncpu', type = int, default = cpu_count())
-    p.add_argument('--cpuOpts', default = CPU_BASE_OPTS)
+    p.add_argument('--cpuOpts', default=CPU_BASE_OPTS, help='dflt:{CPU_BASE_OPTS}'.format(**globals()))
 
     # MEM
     MEM_PROT_ADV
@@ -320,28 +325,32 @@ def _argParse():
     # NET
     p.add_argument('--netMode', choices = [UNET, TAP],  default = UNET)
     ## UNET
-    p.add_argument('--usernetRestrict', action = 'store_true', default = UNET_RESTRICT)
+    p.add_argument('--usernetRestrict', action = 'store_true',
+                    default = UNET_RESTRICT, help = 'add restrict=on, '+\
+                    'no guest IP packets will be routed over the host to outside'+\
+                    'except for explicitly set forwarding rules')
     p.add_argument('--usernetFw', metavar = 'N', type = str,
                    default = [UNET_SSH_CUSTOM_FW], help = 'usernet hostfwd ports')
     ## TAP
     p.add_argument('--tapHelperBr', action = 'store_true',
                    help = 'use qemu helper bridge script\n(e.g. %s)' % \
                            TAP_HELPER_BRIDGE_UMODE)
-    _H_CODE_PATH = """
-                   either give
-                   - no
-                   - path of setup/down script
-                   - code to put in a script (at {TAP_SCRIPT_PATH})
+    _tapHelp = """either
+                   - omith
+                   - give path of setup/down script
+                   - give code to put in a script (at {TAP_SCRIPT_PATH})
                    """.format(**globals())
-
-    p.add_argument('--tapScript', default = TAP_CREATE_CODE, help=_H_CODE_PATH)
-    p.add_argument('--tapScriptDown', default = TAP_DOWN_CODE, help=_H_CODE_PATH)
-    p.add_argument('--tapBridge', help=_H_CODE_PATH)
-    p.add_argument('--tapHelper', help=_H_CODE_PATH)
+    p.add_argument('--tapScript', default = TAP_CREATE_CODE,
+                    help=_tapHelp % TAP_SCRIPT_UP)
+    p.add_argument('--tapScriptDown', default = TAP_DOWN_CODE,
+                    help=_tapHelp % TAP_SCRIPT_DOWN)
+    p.add_argument('--tapBridge',
+                    help=_tapHelp % TAP_SCRIPT_BR)
+    p.add_argument('--tapHelper',
+                    help=_tapHelp % TAP_SCRIPT_HELPER)
 
     # MEM
     p.add_argument('--memSize', default = '8g')
-    #p.add_argument('--memOpts', choices=("",MEM_PROT_ADV, MEM_PROT_BASE))
     argParseDictOpts(p, '--memOpts', MEM_OPTS, dflt=MEM_NO)
 
     # GRAPHIC
@@ -375,7 +384,7 @@ def main(pArgs):
 
     if pArgs.netMode != UNET and not pArgs.privDrop:
         _warn("using netMode != UNET but not configured with " \
-                    + "special permission withlater drop.\nAdd permissions?\t[y]/N\t")
+                    + "special permission with later drop.\nAdd permissions?\t[y]/N\t")
         if not "N" in input().strip():
             pArgs.privDrop = True
 
