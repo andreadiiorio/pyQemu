@@ -298,6 +298,7 @@ GRAPHIC_MODES = {'GTK':GRAPHIC_GTK, 'NO':GRAPHIC_NO, 'SERIAL':GRAPHIC_SERIAL}
 
 ## MONITOR
 MONITOR_STDIO = '-monitor stdio'
+MONITOR_UNIX  = '-monitor unix:qemu-monitor-socket,server,nowait'
 
 ## MISC
 QEMU_BIN = env.get('QEMU_BIN', 'qemu-system-x86_64')
@@ -390,7 +391,7 @@ def _argParse():
     out.cpuOpts += ' '+out.sandbox
     out.misc = ' '.join((out.extra, out.rnd))
 
-    if 'stdio' in out.graphicMode:  out.monitor = ''
+    if 'stdio' in out.graphicMode:  out.monitor = MONITOR_UNIX
 
     return out
 
