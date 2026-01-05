@@ -21,6 +21,7 @@ QEMU command line generator
 
 from os import environ as env
 from os import system, cpu_count
+from os import path
 
 from collections import namedtuple
 
@@ -162,6 +163,12 @@ def argParseDictOpts(parser, name, d, dflt):
     parser.add_argument(name, default = mapKOf(dflt, d),
                         type = lambda k: mapK(d,k), choices = d.values())
 
+#UEFI
+UEFI_SYS = env.get("UEFI_SYS", "-drive if=pflash,format=raw,readonly=on,file=%s")
+UEFI_USR = env.get("UEFI_SYS", "-drive if=pflash,format=raw,file=%s")
+UEFI_FD_PATH = env.get("UEFI_FD_PATH", "/usr/share/edk2/x64/OVMF_CODE.4m.fd")
+_UEFI_FD_DIR = path.dirname(UEFI_FD_PATH)
+_UEFI_FD_NAME = path.basename(UEFI_FD_PATH)
 
 # NET
 NETDEV = "net0"
@@ -370,6 +377,9 @@ def _argParse():
     p.add_argument('--memSize', default = '8g')
     argParseDictOpts(p, '--memOpts', MEM_OPTS, dflt=MEM_NO)
 
+    # UEFI
+    p.add_argument('--uefi', action = 'store_true',
+                   help = "add sys + (cp) user rw UEFI pflash .fd files for UEFI vm")
     # GRAPHIC
     argParseDictOpts(p, '--graphicMode', GRAPHIC_MODES, dflt=GRAPHIC_NO)
     # QEMU MONITOR
@@ -396,8 +406,8 @@ def _argParse():
     return out
 
 def main(pArgs):
-    cmdComponents = {}
-    cmd = pArgs.qemu
+    cmdParts = {}
+    auxCmds  = {}
 
     if pArgs.netMode != UNET and not pArgs.privDrop:
         _warn("using netMode != UNET but not configured with " \
@@ -405,20 +415,26 @@ def main(pArgs):
         if not "N" in input().strip():
             pArgs.privDrop = True
 
-    if pArgs.privDrop:
-        cmd = "sudo " + pArgs.qemu
-        cmd += ' ' + getPrivDrop(pArgs.privDropOpts)
 
+    cmdParts['CPU'] = cpu = ' '+getCpu(pArgs.ncpu, pArgs.cpuOpts)
 
-    cmdComponents['CPU'] = cpu = ' '+getCpu(pArgs.ncpu, pArgs.cpuOpts)
-
-    cmdComponents['MEM'] = mem = ' '+getMem(pArgs.memSize, pArgs.memOpts)
+    cmdParts['MEM'] = mem = ' '+getMem(pArgs.memSize, pArgs.memOpts)
 
     osDisk = ' '+getDisk(pArgs.osDisk)
-    cmdComponents['MAIN_DISK'] = osDisk
+    cmdParts['MAIN_DISK'] = osDisk
 
     othDisks =  [getDisk(disk) for disk in pArgs.addDisks]
-    cmdComponents['OTH_DISKS'] = ' '+' '.join(othDisks)
+    cmdParts['OTH_DISKS'] = ' '+' '.join(othDisks)
+
+    if pArgs.uefi:
+        cmdParts['MAIN_DISK'] += SPACE_NEWL+' '+UEFI_SYS % "$OVMF_SYS"
+        cmdParts['MAIN_DISK'] += SPACE_NEWL+' '+UEFI_USR % "$OVMF_USR"
+
+        auxCmds['MAIN_DISK']  =  'OVMF_SYS=%s' % UEFI_FD_PATH
+        auxCmds['MAIN_DISK']  += '\n'+'cp -n %s/%s /tmp/%s' % \
+                                 (_UEFI_FD_DIR, _UEFI_FD_NAME, _UEFI_FD_NAME)
+
+        auxCmds['MAIN_DISK']  += '\n'+'OVMF_USR="/tmp/%s"' % _UEFI_FD_NAME
 
     install = ''
     if len(pArgs.installIso) > 0:
@@ -431,19 +447,26 @@ def main(pArgs):
                          pArgs.tapBridge, pArgs.tapHelper)
         if pArgs.tapHelperBr:
             net = ' '+TAP_HELPER_BRIDGE_UMODE
-    cmdComponents['NET'] = net
+    cmdParts['NET'] = net
 
-    cmdComponents['GRAPHIC'] = graphic = ' '+pArgs.graphicMode
+    cmdParts['GRAPHIC'] = graphic = ' '+pArgs.graphicMode
 
-    cmdComponents['INSTALL'] = install
+    cmdParts['INSTALL'] = install
 
-    cmdComponents['MONITOR'] = monitor = ' '+pArgs.monitor
+    cmdParts['MONITOR'] = monitor = ' '+pArgs.monitor
 
     _cmdComps = ''
-    for k,v in cmdComponents.items():   _cmdComps+="%s\t->%s\n" % (k.ljust(8),v)
+    for k,v in cmdParts.items():   _cmdComps+="%s\t->%s\n" % (k.ljust(8),v)
     LOG.info('\n\nCommandComponents:\n'+_cmdComps)
 
-    cmd += SPACE_NEWL.join(cmdComponents.values())
+    cmd = '\n#AUX_CMDS:\n%s\n\n#MAIN_CMD\n' % '\n'.join(auxCmds.values())
+
+    cmd += pArgs.qemu
+    if pArgs.privDrop:
+        cmd = "sudo " + pArgs.qemu
+        cmd += ' ' + getPrivDrop(pArgs.privDropOpts)
+
+    cmd += SPACE_NEWL.join(cmdParts.values())
 
     LOG.debug(cmd)
 
