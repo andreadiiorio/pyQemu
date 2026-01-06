@@ -1,0 +1,3 @@
+[submodule "aux/prepareVM"]
+	path = aux/prepareVM
+	url = https://github.com/andreadiiorio/compressedMultiRamBoot.git
