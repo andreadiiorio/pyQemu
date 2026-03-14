@@ -288,7 +288,6 @@ def getMem(mSize, opts):
     return out
 
 ## PRIV-DROP
-PRIV_DROP_OPTS_BASE = 'async-teardown=on' #,chroot=dir
 PRIV_DROP           = '-run-with user=$(whoami)'
 getPrivDrop = lambda opts: PRIV_DROP + ',%s' % opts
 
@@ -344,7 +343,7 @@ def _argParse():
     # PRIV-DROP
     p.add_argument('--privDrop', action = 'store_true',
                    help = "bool if to drop privileges (if qemu run with sudo)")
-    p.add_argument('--privDropOpts', default = PRIV_DROP_OPTS_BASE)
+    p.add_argument('--privDropOpts', default = '')
 
     # NET
     p.add_argument('--netMode', choices = [UNET, TAP],  default = UNET)
